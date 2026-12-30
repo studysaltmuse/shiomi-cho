@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>潮見帖（Shiomi-chō）— 潮の満ち引きを読む帖</title>
+<meta name="description" content="港ごとの潮位曲線を眺め、注文の条件に合う時間帯を探す潮見帖。港の解放、今日の潮、位6段階つき。">
+<meta name="theme-color" content="#0d2b3e">
+<style>
+:root{--bg:#0d2b3e;--surface:#12364e;--surface2:#17425e;--ink:#f4efe2;--muted:#b8c4bd;--sand:#e3c98f;--coral:#e8836b;--sea:#57b8a2;--line:rgba(244,239,226,.16);--radius:16px}
+*{box-sizing:border-box}html{color-scheme:dark}
+body{margin:0;background:linear-gradient(180deg,#0a2436,var(--bg) 40%);color:var(--ink);font-family:"Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;line-height:1.6}
+main{max-width:900px;margin:0 auto;padding:24px 16px 96px}
+h1{font-family:"Hiragino Mincho ProN","Noto Serif JP",serif;font-size:clamp(28px,6vw,40px);margin:8px 0 4px;letter-spacing:.08em}
+h1 .en{font-size:13px;letter-spacing:.28em;color:var(--sand);display:block;font-family:system-ui,sans-serif}
+.lead{color:var(--muted);margin:0 0 20px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:20px;margin:16px 0;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+button{min-height:48px;min-width:48px;padding:10px 16px;border-radius:12px;border:1px solid var(--line);background:var(--surface2);color:var(--ink);font-size:16px;cursor:pointer}
+button:hover{border-color:var(--sand)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--sand);outline-offset:2px}
+button.primary{background:var(--sand);color:#2a2110;font-weight:700;border-color:transparent}
+button[aria-pressed=true]{background:var(--sand);color:#2a2110;font-weight:700}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.label{color:var(--muted);font-size:14px;min-width:56px}
+input[type=range]{width:min(460px,82vw);min-height:48px;accent-color:var(--sand)}
+input[type=date],select{min-height:48px;font-size:16px;background:var(--surface2);color:var(--ink);border:1px solid var(--line);border-radius:12px;padding:8px 12px}
+#curve{width:100%;height:auto;display:block}
+.big{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px;text-align:center}
+.stat .num{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .cap{color:var(--muted);font-size:13px}
+.muted{color:var(--muted)}
+.order{border:1px solid var(--line);border-radius:12px;padding:14px;margin:10px 0;background:rgba(0,0,0,.12)}
+.order.done{border-color:var(--sea)}
+#msg{font-size:18px;font-weight:700;min-height:32px}
+footer a{color:var(--sand);display:inline-flex;align-items:center;min-height:48px;padding:0 8px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;background:var(--sand);color:#2a2110;padding:14px 18px;min-height:48px;border-radius:8px;z-index:9}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">本文へ</a>
+<main id="main">
+<h1><span class="en">SHIOMI-CHO</span>潮見帖</h1>
+<p class="lead">港の潮位曲線を読み、注文の条件に合う時間帯を探す帖。注文を終えると新しい港が開きます。潮位は学習用の簡易モデルです（実際の航海・釣りには公式の潮汐表を使ってください）。</p>
+
+<section class="panel" aria-label="潮位曲線">
+<div class="row"><span class="label">港</span><span id="ports" class="row"></span></div>
+<div class="row" style="margin-top:10px"><span class="label">日付</span><input type="date" id="dateInput" aria-label="日付"><span id="moonNote" class="muted"></span></div>
+<svg id="curve" viewBox="0 0 720 300" role="img" aria-label="1日の潮位曲線"></svg>
+<div class="row">
+<span class="big" id="clock">12:00</span>
+<span>潮位 <strong id="heightNow">—</strong> m</span>
+<span id="trend" class="muted"></span>
+<span id="nextExtreme" class="muted"></span>
+</div>
+<input type="range" id="timeSlider" min="0" max="1410" step="30" value="720" aria-label="時刻（30分刻み）">
+<p class="muted">スライダーで時刻を動かすと、その時刻の潮位と満ち引きが分かります。注文は「開始時刻から指定の長さのあいだ、ずっと条件を満たす」時間帯を探す稽古です。</p>
+</section>
+
+<section class="panel" aria-label="注文">
+<h2>注文帖</h2>
+<div id="orders"></div>
+<div id="msg" aria-live="polite"></div>
+<div class="row">
+<button id="todayBtn" class="primary" type="button">今日の潮の注文へ</button>
+<button id="hintBtn" type="button">手がかり（条件に合う時刻を1つ）</button>
+</div>
+<p id="todayNote" class="muted"></p>
+<div class="stats" style="margin-top:16px">
+<div class="stat"><div class="num" id="stRank">—</div><div class="cap">位</div></div>
+<div class="stat"><div class="num" id="stOrders">0/8</div><div class="cap">終えた注文</div></div>
+<div class="stat"><div class="num" id="stStamps">0/6</div><div class="cap">港の印</div></div>
+<div class="stat"><div class="num" id="stStreak">0</div><div class="cap">今日の潮・連続日数</div></div>
+</div>
+<div class="row" style="margin-top:16px">
+<button id="copyBtn" type="button">記録をコピー</button>
+<button id="resetBtn" type="button">記録を消す</button>
+</div>
+<p id="saveMsg" class="muted" aria-live="polite"></p>
+</section>
+<footer><a href="https://studysaltmuse.github.io/">← 工房ハブへ戻る</a></footer>
+</main>
+<script>
+"use strict";
+/* ---- pure helpers (tested in Node) ---- */
+/* 簡易モデル: 半日周潮 M2(12.42h) + S2(12h) の重ね合わせ。位相は日ごとに約0.84h遅れる。 */
+var PORTS=[
+ {id:"minato",name:"湊港",mean:1.15,a1:0.62,a2:0.22,phase:2.1,unlock:0},
+ {id:"higata",name:"干潟港",mean:1.35,a1:0.85,a2:0.30,phase:4.6,unlock:0},
+ {id:"shima",name:"島影港",mean:0.95,a1:0.40,a2:0.14,phase:7.9,unlock:2},
+ {id:"kita",name:"北の港",mean:1.05,a1:0.55,a2:0.34,phase:10.2,unlock:4},
+ {id:"umi",name:"大海港",mean:1.25,a1:1.05,a2:0.38,phase:0.8,unlock:6},
+ {id:"yoru",name:"夜凪港",mean:1.10,a1:0.70,a2:0.10,phase:5.5,unlock:8}
+];
+var ORDERS=[
+ {id:"o1",title:"干潟歩き",port:"higata",kind:"below",level:0.9,hours:1.5,desc:"干潟港で、潮位0.9m以下が1時間半続く時間帯に干潟を歩きたい。"},
+ {id:"o2",title:"出港の朝",port:"minato",kind:"above",level:1.5,hours:1,desc:"湊港で、潮位1.5m以上が1時間続く時間帯に出港したい。"},
+ {id:"o3",title:"磯の観察",port:"minato",kind:"below",level:0.8,hours:1,desc:"湊港で、潮位0.8m以下が1時間続く時間帯に磯を観察したい。"},
+ {id:"o4",title:"島への渡し",port:"shima",kind:"above",level:1.25,hours:2,desc:"島影港で、潮位1.25m以上が2時間続く時間帯に渡し船を出したい。"},
+ {id:"o5",title:"荷揚げ",port:"kita",kind:"above",level:1.45,hours:1.5,desc:"北の港で、潮位1.45m以上が1時間半続く時間帯に荷揚げしたい。"},
+ {id:"o6",title:"大海の干潮",port:"umi",kind:"below",level:0.7,hours:1,desc:"大海港で、潮位0.7m以下が1時間続く時間帯に貝を掘りたい。"},
+ {id:"o7",title:"夜の帰港",port:"yoru",kind:"above",level:1.5,hours:1.5,desc:"夜凪港で、潮位1.5m以上が1時間半続く時間帯に帰港したい。"},
+ {id:"o8",title:"満ちる港",port:"umi",kind:"above",level:2.0,hours:1,desc:"大海港で、潮位2.0m以上が1時間続く時間帯に大きな船を入れたい。"}
+];
+var RANKS=[{min:0,name:"潮見見習い"},{min:2,name:"潮の弟子"},{min:4,name:"潮守り"},{min:6,name:"潮読み職人"},{min:7,name:"潮見名人"},{min:8,name:"潮見帖の主"}];
+function rankFor(done){var r=RANKS[0].name;for(var i=0;i<RANKS.length;i++)if(done>=RANKS[i].min)r=RANKS[i].name;return r;}
+function dayNumber(dateStr){return Math.floor(Date.parse(dateStr+"T00:00:00Z")/86400000);}
+function tideHeight(port,dateStr,hour){
+ var phase=(port.phase+dayNumber(dateStr)*0.84)%12.42;
+ var t=hour-phase;
+ return port.mean+port.a1*Math.cos(2*Math.PI*t/12.42)+port.a2*Math.cos(2*Math.PI*(hour-phase*0.97)/12.0);
+}
+function windowOk(port,dateStr,startHour,order){
+ for(var h=startHour;h<=startHour+order.hours+1e-9;h+=0.1){
+   var v=tideHeight(port,dateStr,h);
+   if(order.kind==="below"&&v>order.level)return false;
+   if(order.kind==="above"&&v<order.level)return false;
+ }
+ return true;
+}
+function findWindow(port,dateStr,order){
+ for(var s=0;s+order.hours<=24+1e-9;s+=0.5)if(windowOk(port,dateStr,s,order))return s;
+ return null;
+}
+function moonAge(dateStr){var known=dayNumber("2000-01-06");var age=(dayNumber(dateStr)-known)%29.53;return age<0?age+29.53:age;}
+function tideName(age){if(age<2||age>27.5)return"大潮の頃";if(age>5.5&&age<9.5)return"小潮の頃";if(age>12.5&&age<17)return"大潮の頃";if(age>20&&age<24)return"小潮の頃";return"中潮の頃";}
+function hashStr(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function todayOrder(dateStr){return ORDERS[hashStr("shiomi:"+dateStr)%ORDERS.length];}
+function isValidDateStr(s){if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;var p=s.split("-").map(Number);var d=new Date(Date.UTC(p[0],p[1]-1,p[2]));return d.getUTCFullYear()===p[0]&&d.getUTCMonth()===p[1]-1&&d.getUTCDate()===p[2];}
+function dayDiff(a,b){return dayNumber(b)-dayNumber(a);}
+function sanitize(raw,todayStr){
+ var s={done:[],stamps:[],todayDone:null,streak:0,totalDays:0};
+ if(!raw||typeof raw!=="object")return s;
+ if(Array.isArray(raw.done))ORDERS.forEach(function(o){if(raw.done.indexOf(o.id)>=0&&s.done.indexOf(o.id)<0)s.done.push(o.id);});
+ if(Array.isArray(raw.stamps))PORTS.forEach(function(p){if(raw.stamps.indexOf(p.id)>=0&&s.stamps.indexOf(p.id)<0)s.stamps.push(p.id);});
+ if(isValidDateStr(raw.todayDone)&&(!todayStr||raw.todayDone<=todayStr))s.todayDone=raw.todayDone;
+ if(Number.isFinite(raw.streak))s.streak=Math.max(0,Math.min(10000,Math.floor(raw.streak)));
+ if(Number.isFinite(raw.totalDays))s.totalDays=Math.max(0,Math.min(10000,Math.floor(raw.totalDays)));
+ if(!s.todayDone)s.streak=0;
+ return s;
+}
+function recordToday(s,todayStr){
+ if(s.todayDone===todayStr)return s;
+ var cont=s.todayDone&&dayDiff(s.todayDone,todayStr)===1;
+ s.streak=cont?s.streak+1:1;s.totalDays+=1;s.todayDone=todayStr;return s;
+}
+if(typeof module!=="undefined"&&module.exports){module.exports={PORTS:PORTS,ORDERS:ORDERS,tideHeight:tideHeight,windowOk:windowOk,findWindow:findWindow,moonAge:moonAge,tideName:tideName,todayOrder:todayOrder,sanitize:sanitize,recordToday:recordToday,rankFor:rankFor};}
+
+/* ---- app ---- */
+if(typeof document!=="undefined"){
+var KEY="shiomi-cho-v1";
+function todayStr(){var d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
+var state=sanitize(null,todayStr());
+try{state=sanitize(JSON.parse(localStorage.getItem(KEY)||"null"),todayStr());}catch(e){}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state));return true;}catch(e){return false;}}
+var $=function(id){return document.getElementById(id);};
+var port=PORTS[0],dateStr=todayStr(),selectedOrder=null;
+function fmtHour(h){var hh=Math.floor(h),mm=Math.round((h-hh)*60);if(mm===60){hh++;mm=0;}return String(hh%24).padStart(2,"0")+":"+String(mm).padStart(2,"0");}
+function buildPorts(){
+ var wrap=$("ports");wrap.innerHTML="";
+ PORTS.forEach(function(p){
+   var b=document.createElement("button");b.type="button";
+   var locked=state.done.length<p.unlock;
+   b.textContent=(state.stamps.indexOf(p.id)>=0?"⚓ ":"")+p.name+(locked?" 🔒注文"+p.unlock+"件":"");
+   b.disabled=locked;b.setAttribute("aria-pressed",p.id===port.id?"true":"false");
+   b.onclick=function(){port=p;buildPorts();draw();};
+   wrap.appendChild(b);
+ });
+}
+function draw(){
+ var svg=$("curve");var W=720,H=300,padL=44,padR=12,padT=18,padB=34;
+ var maxV=0,minV=99,h,v;
+ for(h=0;h<=24;h+=0.1){v=tideHeight(port,dateStr,h);maxV=Math.max(maxV,v);minV=Math.min(minV,v);}
+ maxV=Math.ceil((maxV+0.15)*2)/2;minV=Math.floor((minV-0.15)*2)/2;
+ function X(hh){return padL+(W-padL-padR)*hh/24;}
+ function Y(vv){return padT+(H-padT-padB)*(1-(vv-minV)/(maxV-minV));}
+ var html="";
+ for(var g=Math.ceil(minV*2)/2;g<=maxV;g+=0.5){
+   html+='<line x1="'+padL+'" y1="'+Y(g)+'" x2="'+(W-padR)+'" y2="'+Y(g)+'" stroke="rgba(244,239,226,.14)"/>';
+   html+='<text x="'+(padL-6)+'" y="'+(Y(g)+4)+'" text-anchor="end" fill="#b8c4bd" font-size="12">'+g.toFixed(1)+'</text>';
+ }
+ for(var hh=0;hh<=24;hh+=3)html+='<text x="'+X(hh)+'" y="'+(H-10)+'" text-anchor="middle" fill="#b8c4bd" font-size="12">'+hh+'時</text>';
+ if(selectedOrder&&selectedOrder.port===port.id){
+   html+='<line x1="'+padL+'" y1="'+Y(selectedOrder.level)+'" x2="'+(W-padR)+'" y2="'+Y(selectedOrder.level)+'" stroke="#e8836b" stroke-width="2" stroke-dasharray="6 4"/>';
+   html+='<text x="'+(W-padR-4)+'" y="'+(Y(selectedOrder.level)-6)+'" text-anchor="end" fill="#e8836b" font-size="13">注文の線 '+selectedOrder.level.toFixed(1)+'m</text>';
+ }
+ var pts=[];
+ for(h=0;h<=24;h+=0.1)pts.push(X(h).toFixed(1)+","+Y(tideHeight(port,dateStr,h)).toFixed(1));
+ html+='<polyline points="'+pts.join(" ")+'" fill="none" stroke="#57b8a2" stroke-width="3.5" stroke-linejoin="round"/>';
+ var selH=+$("timeSlider").value/60;
+ var selV=tideHeight(port,dateStr,selH);
+ html+='<circle cx="'+X(selH)+'" cy="'+Y(selV)+'" r="8" fill="#e3c98f" stroke="#0d2b3e" stroke-width="2"/>';
+ svg.innerHTML=html;
+ $("clock").textContent=fmtHour(selH);
+ $("heightNow").textContent=selV.toFixed(2);
+ var slope=tideHeight(port,dateStr,selH+0.1)-tideHeight(port,dateStr,Math.max(0,selH-0.1));
+ $("trend").textContent=slope>0.005?"満ちてきています":(slope<-0.005?"引いてきています":"ほぼ止まっています");
+ var ext=null;
+ for(h=selH+0.1;h<24;h+=0.05){
+   var a=tideHeight(port,dateStr,h-0.05),b=tideHeight(port,dateStr,h),c=tideHeight(port,dateStr,h+0.05);
+   if(b>=a&&b>=c){ext={h:h,label:"満潮",v:b};break;}
+   if(b<=a&&b<=c){ext={h:h,label:"干潮",v:b};break;}
+ }
+ $("nextExtreme").textContent=ext?("次の"+ext.label+" "+fmtHour(ext.h)+"頃（"+ext.v.toFixed(2)+"m）"):"";
+ var age=moonAge(dateStr);
+ $("moonNote").textContent="月齢 約"+age.toFixed(1)+"・"+tideName(age);
+}
+function buildOrders(){
+ var wrap=$("orders");wrap.innerHTML="";
+ ORDERS.forEach(function(o){
+   var p=PORTS.filter(function(x){return x.id===o.port;})[0];
+   var locked=state.done.length<p.unlock;
+   var done=state.done.indexOf(o.id)>=0;
+   var div=document.createElement("div");div.className="order"+(done?" done":"");
+   div.innerHTML="<strong>"+o.title+"</strong>（"+p.name+"）"+(done?" ✓ 終わり":"")+(locked?" 🔒 "+p.name+"は注文"+p.unlock+"件で開きます":"")+"<br><span class='muted'>"+o.desc+"</span><br>";
+   var b=document.createElement("button");b.type="button";
+   b.textContent=selectedOrder&&selectedOrder.id===o.id?"この注文を選んでいます":"この注文に挑む";
+   b.disabled=locked;
+   b.onclick=function(){
+     selectedOrder=o;port=p;buildPorts();buildOrders();draw();
+     $("msg").textContent=o.title+": スライダーで開始時刻を合わせて「確かめる」を押してください。";
+   };
+   div.appendChild(b);
+   if(selectedOrder&&selectedOrder.id===o.id){
+     var c=document.createElement("button");c.type="button";c.className="primary";c.textContent="この開始時刻で確かめる";
+     c.style.marginLeft="8px";
+     c.onclick=function(){checkOrder(o);};
+     div.appendChild(c);
+   }
+   wrap.appendChild(div);
+ });
+ var t=todayOrder(todayStr());
+ $("todayNote").textContent="今日の潮の注文: 「"+t.title+"」"+(state.todayDone===todayStr()?"（達成済み）":"");
+}
+function checkOrder(o){
+ var startH=+$("timeSlider").value/60;
+ if(startH+o.hours>24){$("msg").textContent="開始が遅すぎて、注文の長さが今日の中に収まりません。";return;}
+ var p=PORTS.filter(function(x){return x.id===o.port;})[0];
+ if(windowOk(p,dateStr,startH,o)){
+   var before=JSON.stringify(state);
+   var first=state.done.indexOf(o.id)<0;
+   if(first)state.done.push(o.id);
+   if(state.stamps.indexOf(p.id)<0)state.stamps.push(p.id);
+   if(todayOrder(todayStr()).id===o.id&&dateStr===todayStr())recordToday(state,todayStr());
+   if(!save()){state=JSON.parse(before);$("saveMsg").textContent="保存に失敗したため、記録は戻しました。";}
+   $("msg").textContent="条件に合いました。"+fmtHour(startH)+"から"+o.hours+"時間、潮位は"+(o.kind==="below"?"線以下":"線以上")+"を保ちます。"+(first?"注文を終えました。":"");
+   buildPorts();buildOrders();renderStats();
+ }else{
+   $("msg").textContent="その時間帯は途中で条件を外れます。曲線と注文の線を見て、開始時刻をずらしてみてください。";
+ }
+}
+function renderStats(){
+ $("stRank").textContent=rankFor(state.done.length);
+ $("stOrders").textContent=state.done.length+"/8";
+ $("stStamps").textContent=state.stamps.length+"/6";
+ $("stStreak").textContent=(state.todayDone&&dayDiff(state.todayDone,todayStr())<=1)?state.streak:0;
+}
+$("timeSlider").addEventListener("input",draw);
+$("dateInput").value=dateStr;
+$("dateInput").addEventListener("change",function(e){if(isValidDateStr(e.target.value)){dateStr=e.target.value;draw();}});
+$("todayBtn").onclick=function(){
+ var t=todayOrder(todayStr());
+ dateStr=todayStr();$("dateInput").value=dateStr;
+ selectedOrder=t;port=PORTS.filter(function(x){return x.id===t.port;})[0];
+ buildPorts();buildOrders();draw();
+ $("msg").textContent="今日の潮の注文「"+t.title+"」です。";
+};
+$("hintBtn").onclick=function(){
+ if(!selectedOrder){$("msg").textContent="先に注文を選んでください。";return;}
+ var p=PORTS.filter(function(x){return x.id===selectedOrder.port;})[0];
+ var w=findWindow(p,dateStr,selectedOrder);
+ $("msg").textContent=w==null?"この日は条件を満たす時間帯がありません。日付を変えてみてください。":"手がかり: "+fmtHour(w)+"開始なら条件に合います。";
+};
+$("copyBtn").onclick=function(){
+ var text=["潮見帖の記録","位: "+rankFor(state.done.length)+"（注文"+state.done.length+"/8・港の印"+state.stamps.length+"/6）",
+ "終えた注文: "+ORDERS.filter(function(o){return state.done.indexOf(o.id)>=0;}).map(function(o){return o.title;}).join("、"),
+ "今日の潮・連続 "+state.streak+"日（通算"+state.totalDays+"日）"].join("\n");
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(text).then(function(){$("saveMsg").textContent="記録をコピーしました。";},function(){$("saveMsg").textContent=text;});
+ else $("saveMsg").textContent=text;
+};
+var resetArmed=false,resetTimer=null;
+$("resetBtn").onclick=function(){
+ if(!resetArmed){resetArmed=true;this.textContent="本当に消す？もう一度";var btn=this;resetTimer=setTimeout(function(){resetArmed=false;btn.textContent="記録を消す";},4000);return;}
+ clearTimeout(resetTimer);resetArmed=false;this.textContent="記録を消す";
+ state=sanitize(null,todayStr());selectedOrder=null;
+ if(!save())$("saveMsg").textContent="保存に失敗しました。";
+ buildPorts();buildOrders();renderStats();draw();$("msg").textContent="";
+};
+buildPorts();buildOrders();renderStats();draw();
+}
+</script>
+<script src="https://studysaltmuse.github.io/rating.js" defer></script>
+</body>
+</html>
